@@ -18,7 +18,7 @@ The model covers exact exercise/equipment variants, locations, muscles, durable 
 
 ## Development and checks
 
-Use Node 24 and npm. On Apple Silicon macOS, the declared Nix environment supplies Node 24; enter it with `nix develop`. From the project directory:
+Use Node 24 and npm. On Apple Silicon macOS, the declared Nix environment supplies Node 24 and the PostgreSQL 18 tools. With [direnv](https://direnv.net/) installed and hooked into your shell, run `direnv allow` once in the project directory; the committed `.envrc` then loads the flake's development shell whenever you enter the directory. Without direnv, enter it with `nix develop`. From the project directory:
 
 ```sh
 npm ci
@@ -257,8 +257,8 @@ The dedicated PostgreSQL 18 CI job runs the same integration command with artifa
 This project selects reusable agents and skills from the separate `agent_workflows` checkout. Preview and install the project-local copies:
 
 ```sh
-bash scripts/setup_agents.sh --dry-run
-bash scripts/setup_agents.sh
+bash scripts/setup_agents.sh --platforms claude --dry-run
+bash scripts/setup_agents.sh --platforms claude
 ```
 
-If that checkout is not at `../../agent_workflows`, pass `--workflow-repo DIRECTORY` or set `AGENT_WORKFLOWS_DIR`. See [AGENTS.md](AGENTS.md) for the selected agent, roadmap sources, planning boundaries, and tracker setup requirements. Installation does not start planning or create tickets.
+Use `--platforms chat-gpt` for Codex/ChatGPT, or `claude,chat-gpt` for both. The project uses sprint delivery (`workflow=sprint` in `.agent-workflow`); pass `--workflow sprint` to have the installer confirm that designation. Start a new agent session after installing. If that checkout is not at `../../agent_workflows`, pass `--workflow-repo DIRECTORY` or set `AGENT_WORKFLOWS_DIR`. See [AGENTS.md](AGENTS.md) for the selected agent, roadmap sources, planning boundaries, and tracker setup requirements. Installation does not start planning or create tickets.

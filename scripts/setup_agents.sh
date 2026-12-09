@@ -12,9 +12,19 @@ while (( $# )); do
                 exit 2
             fi
             workflow_repo="$2"; shift 2 ;;
+        # The installer takes --platforms=VALUE but --workflow VALUE; accept either form for both.
+        --platforms|--workflow)
+            if (( $# < 2 )) || [[ -z "$2" || "$2" == --* ]]; then
+                echo "$1 requires a value" >&2
+                exit 2
+            fi
+            if [[ "$1" == --platforms ]]; then options+=("--platforms=$2"); else options+=(--workflow "$2"); fi
+            shift 2 ;;
+        --platforms=?*) options+=("$1"); shift ;;
+        --workflow=?*) options+=(--workflow "${1#--workflow=}"); shift ;;
         --dry-run|--force) options+=("$1"); shift ;;
         --help|-h)
-            echo 'Usage: bash scripts/setup_agents.sh [--workflow-repo DIRECTORY] [--dry-run] [--force]'
+            echo 'Usage: bash scripts/setup_agents.sh --platforms chat-gpt|claude|claude,chat-gpt [--workflow ticket|sprint] [--workflow-repo DIRECTORY] [--dry-run] [--force]'
             exit 0 ;;
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac

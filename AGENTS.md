@@ -21,18 +21,19 @@ Inspect actual code and configuration before planning. Some status statements in
 The reusable definitions live in the separate agent_workflows repository. From this repository:
 
 ```sh
-bash scripts/setup_agents.sh --dry-run
-bash scripts/setup_agents.sh
+bash scripts/setup_agents.sh --platforms claude --workflow sprint --dry-run
+bash scripts/setup_agents.sh --platforms claude --workflow sprint
 ```
 
-The default source is ../../agent_workflows relative to this repository. For a different checkout:
+`--platforms` is required: `claude` installs into .claude/agents/ and .claude/skills/, `chat-gpt` into .codex/agents/ and .agents/skills/, and `claude,chat-gpt` installs both. The default source is ../../agent_workflows relative to this repository. For a different checkout:
 
 ```sh
-bash scripts/setup_agents.sh --workflow-repo /path/to/agent_workflows
+bash scripts/setup_agents.sh --platforms claude --workflow-repo /path/to/agent_workflows
 ```
 
-AGENT_WORKFLOWS_DIR can also supply that source directory. The script reads .agent-workflow and installs its selected roles and skills locally. That file is declarative data, not executable shell code; edit its role mappings to change selections. The current components are:
+AGENT_WORKFLOWS_DIR can also supply that source directory. The script reads .agent-workflow and installs its selected roles and skills locally. That file is declarative data, not executable shell code; edit its role mappings to change selections. The current components are listed with their ChatGPT/Codex paths; Claude installs the same roles as .claude/agents/workout-<role>.md (hyphenated) and the same skills under .claude/skills/:
 
+- .codex/agents/workout_sprint_coordinator.toml: sprint delivery coordinator, selected automatically by workflow=sprint.
 - .codex/agents/workout_workflow_coordinator.toml: project workflow coordinator.
 - .codex/agents/workout_roadmap_design.toml: roadmap discovery and ticket decomposition.
 - .codex/agents/workout_typescript_backend_coder.toml: TypeScript backend implementation.
@@ -85,9 +86,22 @@ Preserve the project's useful existing documentation layout unless a scoped tick
 
 The coordinator owns dispatch and cross-role status, not production implementation or test authoring. Planning does not automatically start delivery; invoke delivery for an assigned ready ticket. Bring material unknowns to the developer rather than initiating experiments. Installation never starts the workflow.
 
+## Sprint delivery
+
+This project uses sprint delivery (`workflow=sprint` in .agent-workflow). workout_sprint_coordinator drains one explicitly assigned YouTrack sprint and applies the workflow coordinator's per-ticket rules above, except where this section differs. Each ticket runs code, independent test, commit, and ticket verification (plus required documentation) in its own ticket branch and worktree, cut from the current sprint head instead of main. Verified tickets integrate locally into the sprint branch; that integration replaces the per-ticket PR. The sprint ends in one PR from the sprint branch to main.
+
+- Board and sprint: sprints run on the WOR agile board "Workout Sprints" (search `{Board Workout Sprints}: <sprint name>`). The developer's sprint assignment names the exact sprint. Do not infer a different board or sprint, and stop if the assigned sprint cannot be read completely.
+- Sprint membership: the WOR board links its sprints to the multi-value `Sprint` custom field (verified 2026-12-09). Read membership from that field, for example `project: WOR Sprint: {<sprint name>}`, with complete pagination. A ticket carried over keeps its earlier sprint values, so match the assigned sprint, not the only value.
+- Sprint alias: sprints are named after cereal mascots, such as Snap, Sonny, Dig'em, or Chip. Use the mascot named in the assignment as the delivery alias and its Git-safe slug for the branch, for example `sprint/dig-em`; this project theme replaces the shared default of robot names. If none is supplied, propose one to the developer instead of choosing a robot.
+- Ready work: a ticket is runnable when it belongs to the assigned sprint, its Stage is `Backlog`, and its linked prerequisites are integrated or Done. Take tickets in board order.
+- Transitions: move a ticket to `Develop` when its coding begins in its worktree. Move it to `Review` only after its verified candidate is integrated into the sprint branch, recording the ticket SHA and integrated sprint SHA. Move it to `Done` only after the sprint PR is verified as merged to main. A sprint whose branch is deliberately left unmerged (for example a spike) leaves its tickets in `Review` until the developer decides.
+- Combined checks before the sprint PR: `npm run check`, `npm run docs:tools:check`, and `npm run test:integration` against an already-running PostgreSQL 18 server. Report a check that could not run rather than starting shared services.
+- Authorization: branch and worktree creation, ticket commits, local integration, tracker writes, the cleanup issue, and the final push and sprint PR each require the developer's sprint assignment to grant them. Stop at any operation the assignment withholds.
+- Release: per-ticket `publish_pr` and `check_release` do not run in sprint mode. After the sprint PR is verified as merged, a resumed coordinator assignment runs the release check described below.
+
 ## Release assessment and publication
 
-The release role is workout_release_assessor. The coordinator runs check_release after delivery and on an explicitly resumed post-merge/ticket-transition check. It checks all open descendants of the assigned ticket's Epic within the WOR project scope defined below, including nested Tasks and excluding the Epic itself. A complete zero result invokes the assessor; remaining open tickets prevent dispatch. An unknown or incomplete result is a reported gap. PR publication does not establish a Done ticket or start a background watcher; the later merge owner or resumed coordinator must rerun the check when the ticket states change.
+The release role is workout_release_assessor. The coordinator runs check_release on an explicitly resumed post-merge/ticket-transition check; under sprint delivery that follows the verified merge of the sprint PR. It checks all open descendants of the assigned ticket's Epic within the WOR project scope defined below, including nested Tasks and excluding the Epic itself. A complete zero result invokes the assessor; remaining open tickets prevent dispatch. An unknown or incomplete result is a reported gap. PR publication does not establish a Done ticket or start a background watcher; the later merge owner or resumed coordinator must rerun the check when the ticket states change.
 
 The developer defines this project's release-check boundary as the full YouTrack WOR project (Workouts), rather than a separate agile-board or sprint view. For this workflow, the shared agent's current-board scope means project: WOR, with no additional sprint, column, or backlog filter; a separate board ID is not required. Verify the actual Epic/child links, all descendant coverage, pagination, and sufficient permissions. The live project schema identifies the lifecycle field as Stage with Backlog, Develop, Review, Test, Staging, and Done. For this release gate, descendants in any of those stages except Done remain open. Reverify these values at execution and report unknown/missing stages instead of assuming completion. Record WOR, the Epic, effective scope/query, observation time, and evidence in the handoff. This explicitly supplied project-wide scope takes precedence over the reusable board-selection default.
 

@@ -5,8 +5,11 @@ src/generated/prisma/
 .env
 /manual/http-client.private.env.json
 .DS_Store
+.direnv/
 .idea/
 # Generated project-local agents and shared skills
 /.codex/agents/
 /.agents/skills/
+/.claude/agents/
+/.claude/skills/
 artifacts/

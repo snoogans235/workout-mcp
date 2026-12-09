@@ -1,5 +1,6 @@
 # Declarative project selections and delivery policy; never source this as shell code.
 prefix=workout
+workflow=sprint
 role.coordinator=workflow_coordinator
 role.planner=roadmap_design
 role.coder=typescript_backend_coder
@@ -10,7 +11,7 @@ route.documenter.agents=agent_documenter
 route.documenter.internal=internal_documenter
 route.documenter.users=user_documenter
 required_roles=coordinator,coder,tester,releaser
-stages=code,test,commit,verify_ticket,publish_pr,check_release
+stages=code,test,commit,verify_ticket
 base_branch=main
 branch_policy=ticket_branch
 documentation=when_required
