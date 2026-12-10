@@ -10,7 +10,7 @@
 
 ## Implemented development foundation
 
-The repository contains a Node/TypeScript scaffold, a readiness-greeting unit test, separate application and test-source typechecks, a source-only build, and a shared local/CI check command. See [development and checks](../README.md#development-and-checks). The Nix environment declares Node 24 and PostgreSQL 18, and `scripts/dev.sh` manages an already-initialized local cluster; this does not establish an application database or migration state.
+The repository contains a Node/TypeScript scaffold, a readiness-greeting unit test, separate application and test-source typechecks, a source-only build, and a shared local/CI check command. See [development and checks](../README.md#development-and-checks). The Nix environment declares Node 24 and a PostgreSQL 18 server that direnv starts on entry, shared across worktrees; this does not establish an application database or migration state.
 
 Prisma 7.10.1 packages, configuration, ignored client generation, migration commands, and an explicit reusable client/pool boundary are implemented. Database-free verification and read-only connection, disconnection, and resource release against an existing database through a Unix socket pass. See [Prisma configuration](../README.md#prisma-and-database-configuration).
 

@@ -18,7 +18,7 @@ The model covers exact exercise/equipment variants, locations, muscles, durable 
 
 ## Development and checks
 
-Use Node 24 and npm. On Apple Silicon macOS, the declared Nix environment supplies Node 24 and the PostgreSQL 18 tools. With [direnv](https://direnv.net/) installed and hooked into your shell, run `direnv allow` once in the project directory; the committed `.envrc` then loads the flake's development shell whenever you enter the directory. Without direnv, enter it with `nix develop`. From the project directory:
+Use Node 24 and npm. On Apple Silicon macOS, the declared Nix environment supplies Node 24 and the PostgreSQL 18 tools. With [direnv](https://direnv.net/) installed and hooked into your shell, run `direnv allow` once in the project directory; the committed `.envrc` then loads the flake's development shell and [starts the local PostgreSQL server](#local-postgresql-server) whenever you enter the directory. [nix-direnv](https://github.com/nix-community/nix-direnv) is recommended: it caches the shell and protects it from `nix-collect-garbage`. Without direnv, enter the shell with `nix develop`. From the project directory:
 
 ```sh
 npm ci
@@ -30,6 +30,25 @@ npm run check
 Run an individual stage with `npm run typecheck`, `npm run typecheck:test`, `npm run build`, or `npm test`. Tests use Node's test runner through `tsx`; add `*.test.ts` files under `tests/`. Test sources and `prisma.config.ts` are checked without emitting files, while the application build emits `src/` to ignored `dist/`.
 
 Run `npm run build` before standalone `npm test`: the server lifecycle tests exercise both source and compiled entry points. `npm run check` already builds before testing. Protocol tests use ephemeral loopback listeners and the official MCP client; they do not need PostgreSQL.
+
+### Local PostgreSQL server
+
+`flake.nix` declares the local PostgreSQL 18 server with [services-flake](https://github.com/juspay/services-flake), run by [process-compose](https://github.com/F1bonacc1/process-compose). The `postgresql_18` package selects the major version, and `flake.lock` pins the exact release; the shell's `psql`, `pg_dump`, and `pg_restore` come from the same package as the server.
+
+When direnv loads the project, `.envrc` exports `PGDATA`, `PGHOST`, and `PGPORT` and runs `db up --detached` if the server is not already accepting connections. The server keeps running after you leave the directory; nothing stops it automatically. The `db` command is on the shell's `PATH`, and `nix run .#db` runs the same configuration without the shell:
+
+| Command | Purpose |
+| --- | --- |
+| `db up` | Run the server in the foreground TUI; quitting stops it. |
+| `db up --detached` | Start the server in the background (what `.envrc` does). |
+| `db down` | Stop a background server. |
+| `db process list` | List the managed processes. |
+
+Every worktree uses the single cluster in the main checkout: `db` changes into the Git common directory's parent before starting, and `.envrc` points `PG*` variables there. Worktrees therefore share one server, data directory, and port instead of each initializing an empty cluster. The cluster lives in ignored `.local/postgres`, listens on `127.0.0.1:55432`, places its Unix socket in `.local/run`, and logs to `.local/postgres.log`. The process-compose control socket is `.local/process-compose-db.sock`.
+
+Server settings and authentication are declared in `flake.nix`. services-flake rewrites `.local/postgres/postgresql.conf` on every start and reads `pg_hba.conf` from the Nix store, so edits to those files in the data directory are discarded or ignored. Unix-socket connections use `trust`; loopback TCP connections require `scram-sha-256` passwords. The project `.env` is not loaded into the server's environment.
+
+If `.local/postgres` does not exist, the first start runs `initdb` (C locale, UTF-8) with your login as the superuser and creates a database with the same name. Minor-version updates from `nix flake update` reuse the existing cluster. Changing the major version requires `pg_upgrade` or a dump and restore; the new server cannot open an older cluster.
 
 ### Generated MCP tool reference
 
@@ -129,13 +148,13 @@ For local configuration, copy the committed template without overwriting an exis
 cp -n .env.example .env
 ```
 
-Edit `.env` and replace every placeholder with the deliberately selected existing role, host, port, and database before running commands. The local launcher uses `127.0.0.1:55432`; this non-secret example illustrates that endpoint, with example names to replace:
+Edit `.env` and replace every placeholder with the deliberately selected existing role, host, port, and database before running commands. The [local server](#local-postgresql-server) uses `127.0.0.1:55432`; this non-secret example illustrates that endpoint, with example names to replace:
 
 ```dotenv
 DATABASE_URL=postgresql://example_role@127.0.0.1:55432/example_database
 ```
 
-The launcher also places its Unix socket in the project's `.local/run` directory. To select that transport, use `localhost` in the URL authority and one `host` query containing the URL-encoded absolute socket directory, while retaining the explicit user, port, and database:
+The local server also places its Unix socket in the main checkout's `.local/run` directory. To select that transport, use `localhost` in the URL authority and one `host` query containing the URL-encoded absolute socket directory, while retaining the explicit user, port, and database:
 
 ```dotenv
 DATABASE_URL=postgresql://example_role@localhost:55432/example_database?host=%2Fpath%2Fto%2Fworkout-mcp%2F.local%2Frun
@@ -211,7 +230,7 @@ Failures report fixed guidance and a PostgreSQL SQLSTATE when available, without
 
 ## PostgreSQL integration tests
 
-Use Node 24 and an already-running PostgreSQL 18 server. The selected role must be able to create/drop its test databases and terminate remaining connections to them. The runner does not start or reset the local cluster. With the existing development environment running, enter `nix develop` for Node and PostgreSQL tools.
+Use Node 24 and an already-running PostgreSQL 18 server. The selected role must be able to create/drop its test databases and terminate remaining connections to them. The runner does not start or reset the local cluster. Locally, the direnv shell supplies Node and the PostgreSQL tools and [starts the shared server](#local-postgresql-server); without direnv, run `db up --detached` from `nix develop`.
 
 Set a separate `TEST_DATABASE_ADMIN_URL` in ignored `.env` or the invoking environment. Select an existing administrative database outside the `workout_mcp_test_` namespace; the runner never derives this setting from the application's `DATABASE_URL`. For the local socket, replace the illustrative role, database, and encoded absolute directory:
 
