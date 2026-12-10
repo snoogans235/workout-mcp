@@ -12,7 +12,10 @@ export interface StartOptions {
     readonly logLevel?: string;
     /** Defaults to the xmcp adapter build in .xmcp/adapter. */
     readonly mcpHandler?: McpHandler;
-    /** WOR-25 supplies this; omitted on the spike branch until then. */
+    /**
+     * Bearer authentication for the MCP endpoint; src/index.ts always supplies
+     * the production gate. When omitted (host tests only), /mcp is unauthenticated.
+     */
     readonly mountAuthentication?: MountAuthentication;
     /** How long in-flight requests may finish before their connections are cut. */
     readonly shutdownGraceMs?: number;

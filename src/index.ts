@@ -1,3 +1,5 @@
+import { mountAuthentication } from "./authentication/requests.js";
+import { createAuthentication } from "./authentication/runtime.js";
 import { createLogger, loggingLevel } from "./diagnostics/logger.js";
 import { loadProjectEnv } from "./environment.js";
 import { serverConfiguration } from "./host/config.js";
@@ -7,7 +9,14 @@ try {
     loadProjectEnv();
 
     const logger = createLogger(loggingLevel(process.env.LOG_LEVEL));
-    const starting = startServer(serverConfiguration(process.env), { logger });
+    const configuration = serverConfiguration(process.env);
+
+    // Invalid OAuth or database configuration fails startup before binding.
+    const authentication = createAuthentication(process.env);
+    const starting = startServer(configuration, {
+        logger,
+        mountAuthentication: mountAuthentication(authentication),
+    });
     let stopping: Promise<void> | undefined;
 
     const stop = () => {

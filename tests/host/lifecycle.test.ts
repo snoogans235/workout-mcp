@@ -129,6 +129,11 @@ for (const entrypoint of entrypoints) {
 }
 
 // A tools/call body as the official client pinned to 2026-07-28 sends it.
+// The entry point always mounts bearer authentication, and an authenticated
+// call also needs a database for user resolution, so this request carries no
+// credentials. The gate answers only after the whole body is parsed, so the
+// request is still in flight when SIGTERM arrives. Draining an authenticated
+// call through the real adapter is covered in tests/authentication.
 const statusCall = JSON.stringify({
     jsonrpc: "2.0",
     id: 1,
@@ -145,7 +150,7 @@ const statusCall = JSON.stringify({
 });
 
 for (const entrypoint of entrypoints) {
-    test(`${entrypoint.at(-1)} SIGTERM lets an in-flight server_status call finish before exiting`, async () => {
+    test(`${entrypoint.at(-1)} SIGTERM lets an in-flight MCP request finish before exiting`, async () => {
         const child = spawn(process.execPath, entrypoint, {
             env: { ...process.env, ...unusedEnvironment },
             stdio: ["ignore", "pipe", "pipe"],
@@ -215,8 +220,9 @@ for (const entrypoint of entrypoints) {
             socket.end(statusCall.slice(half));
             await replied;
 
-            assert.match(reply, /^HTTP\/1\.1 200 /);
-            assert.match(reply, /"structuredContent":\{"status":"ok","service":"workout-mcp","version":"[^"]+"\}/);
+            assert.match(reply, /^HTTP\/1\.1 401 /);
+            assert.match(reply, /\r\nWWW-Authenticate: Bearer resource_metadata="https:\/\/api\.example\/\.well-known\/oauth-protected-resource"\r\n/);
+            assert.match(reply, /\{"error":"invalid_token"\}$/);
             assert.equal(await exited, 0, stderr);
             assert.equal(stderr, "");
             assert.deepEqual(stdout.trim().split("\n").map(line => JSON.parse(line).event), ["startup", "shutdown"]);

@@ -1,11 +1,27 @@
+import { mountAuthentication } from "../src/authentication/requests.js";
+import { InvalidAccessToken } from "../src/authentication/tokens.js";
 import { serverConfiguration } from "../src/host/config.js";
 import { startServer } from "../src/host/listener.js";
 
 // A tooling entry point, never selected by production startup. It serves the
-// built xmcp adapter to inspect static tool metadata and needs no user,
-// provider, database, or credentials. Authentication is not mounted on the
-// xmcp spike yet (WOR-25); the runner's fixture bearer header is ignored.
-const server = await startServer(serverConfiguration(process.env));
+// built xmcp adapter to inspect static tool metadata and needs no real user,
+// provider, database, or credentials: only the runner's fixture bearer value
+// is accepted, and it resolves to a fixed metadata user with no scopes.
+const fixtureIssuer = "https://reference.invalid/";
+
+const server = await startServer(serverConfiguration(process.env), {
+    mountAuthentication: mountAuthentication({
+        configuration: { issuer: fixtureIssuer, resource: "https://reference.invalid" },
+        async verify(token) {
+            if (token !== "tool-reference-fixture") {
+                throw new InvalidAccessToken();
+            }
+
+            return { issuer: fixtureIssuer, subject: "metadata-fixture", scopes: [] };
+        },
+        resolveUser: async () => ({ id: "metadata-fixture" }),
+    }),
+});
 
 const stop = () => {
     void server.close().catch(() => {
