@@ -1,26 +1,17 @@
-import { InvalidAccessToken } from "../src/authentication/tokens.js";
-import { serverConfiguration } from "../src/server/config.js";
-import { startServer } from "../src/server/listener.js";
+import { serverConfiguration } from "../src/host/config.js";
+import { startServer } from "../src/host/listener.js";
 
-// A tooling fixture, never selected by the production entry point. No real user,
-// provider, database, or credentials are needed to inspect static tool metadata.
-const server = await startServer(serverConfiguration(process.env), {
-    authentication: {
-        configuration: { issuer: "https://reference.invalid/", resource: "https://reference.invalid" },
-        async verify(token) {
-            if (token !== "tool-reference-fixture") {
-                throw new InvalidAccessToken();
-            }
-            return { issuer: "https://reference.invalid/", subject: "metadata-fixture", scopes: [] };
-        },
-        resolveUser: async () => ({ id: "metadata-fixture" }),
-        lookupDisplayName: async () => "Metadata fixture",
-        close: async () => {},
-    },
-});
+// A tooling entry point, never selected by production startup. It serves the
+// built xmcp adapter to inspect static tool metadata and needs no user,
+// provider, database, or credentials. Authentication is not mounted on the
+// xmcp spike yet (WOR-25); the runner's fixture bearer header is ignored.
+const server = await startServer(serverConfiguration(process.env));
 
 const stop = () => {
-    void server.close().catch(() => { process.exitCode = 1; });
+    void server.close().catch(() => {
+        process.exitCode = 1;
+    });
 };
+
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
