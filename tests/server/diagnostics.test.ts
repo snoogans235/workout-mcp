@@ -235,7 +235,7 @@ test("logs exactly one completion per successful or malformed request with its h
             recordResponse(response);
             return response;
         } }));
-        assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ["server_status"]);
+        assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ["server_status", "whoami"]);
         const result = await client.callTool({ name: "server_status", arguments: {} });
         assert.equal(result.isError, undefined);
         const response = await fetch(server.url, { method: "POST", headers: { "content-type": "application/json", authorization: secret }, body: `{\"workout\":\"${secret}\",` });

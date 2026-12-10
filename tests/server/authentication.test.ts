@@ -30,6 +30,7 @@ test("HTTP auth rejects invalid tokens before handlers and supplies only immutab
             assert.equal(identity.subject, valid.sub);
             return { id: "resolved-owner" };
         },
+        lookupDisplayName: async () => "Resolved owner",
         close: async () => {},
     };
     const application = createApplication({ authentication, logger: createLogger("info", stream), serverFactory: () => {
@@ -39,6 +40,7 @@ test("HTTP auth rejects invalid tokens before handlers and supplies only immutab
             const context = authenticatedRequest();
             assert.ok(Object.isFrozen(context));
             assert.ok(Object.isFrozen(context.scopes));
+            assert.ok(Object.isFrozen(context.principal));
             return { content: [{ type: "text", text: JSON.stringify(context) }] };
         });
         return server;
@@ -70,7 +72,12 @@ test("HTTP auth rejects invalid tokens before handlers and supplies only immutab
         const token = await sign(valid);
         await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { authorization: `Bearer ${token}` } } }));
         const result = await client.callTool({ name: "probe", arguments: { userId: "model-supplied-owner" } });
-        assert.deepEqual(result.content, [{ type: "text", text: JSON.stringify({ userId: "resolved-owner", scopes: ["workout:read"] }) }]);
+        const expectedContext = {
+            principal: { issuer: configuration.issuer, subject: valid.sub },
+            userId: "resolved-owner",
+            scopes: ["workout:read"],
+        };
+        assert.deepEqual(result.content, [{ type: "text", text: JSON.stringify(expectedContext) }]);
         assert.equal(executions, 1);
         assert.throws(authenticatedRequest, /unavailable/);
     } finally {
@@ -95,6 +102,7 @@ test("provider and identity-store outages return safe server errors before tool 
                 return { issuer: "https://issuer.example/", subject: "subject-secret-sentinel", scopes: [] };
             },
             async resolveUser() { resolutions++; throw new Error("database-secret-sentinel"); },
+            async lookupDisplayName() { throw new Error("must not look up"); },
             close: async () => {},
         }, serverFactory: () => { executions++; throw new Error("must not execute"); } });
         const listener = createServer(application.app);
@@ -119,5 +127,57 @@ test("provider and identity-store outages return safe server errors before tool 
         }
         assert.doesNotMatch(logs, /secret-sentinel|Bearer/);
         assert.match(logs, /application_failed/);
+    }
+});
+
+test("request context retains only issuer and subject even when the verifier returns extra claims", async () => {
+    const configuration = { issuer: "https://issuer.example/", resource: "https://api.example" };
+    const verified = Object.assign(
+        { issuer: configuration.issuer, subject: "verified-subject", scopes: ["workout:read"] },
+        { name: "claim-name-sentinel", email: "claim-email-sentinel", token: "raw-token-sentinel" },
+    );
+    const application = createApplication({
+        logger: createLogger("silent"),
+        authentication: {
+            configuration,
+            verify: async () => verified,
+            resolveUser: async () => ({ id: "resolved-owner" }),
+            lookupDisplayName: async () => "Resolved owner",
+            close: async () => {},
+        },
+        serverFactory: () => {
+            const server = new McpServer({ name: "context-fixture", version: "1" });
+            new ToolRegistrar(server).registerTool("probe", { requiredScope: "workout:read" }, () => {
+                const context = authenticatedRequest();
+                assert.notEqual(context.principal, verified);
+                assert.throws(() => { (context.principal as { subject: string }).subject = "mutated"; }, TypeError);
+                return { content: [{ type: "text", text: JSON.stringify(context) }] };
+            });
+            return server;
+        },
+    });
+    const listener = createServer(application.app);
+    await new Promise<void>(resolve => listener.listen(0, "127.0.0.1", resolve));
+    const address = listener.address();
+    assert.ok(address && typeof address !== "string");
+    const client = new Client({ name: "context-verification", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+    try {
+        await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${address.port}/mcp`), {
+            requestInit: { headers: { authorization: "Bearer fixture" } },
+        }));
+
+        const result = await client.callTool({ name: "probe", arguments: {} });
+
+        const expectedContext = {
+            principal: { issuer: configuration.issuer, subject: "verified-subject" },
+            userId: "resolved-owner",
+            scopes: ["workout:read"],
+        };
+        assert.deepEqual(result.content, [{ type: "text", text: JSON.stringify(expectedContext) }]);
+    } finally {
+        await client.close();
+        await application.close();
+        listener.closeAllConnections();
+        await new Promise<void>((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
     }
 });

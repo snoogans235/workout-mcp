@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { Prisma, type PrismaClient } from "../generated/prisma/client.js";
+import { ErrorDefinitions } from "../diagnostics/error-definitions.js";
+import { ApplicationError } from "../diagnostics/errors.js";
 
 const nonempty = z.string().refine(value => value.trim().length > 0);
 const identitySchema = z.strictObject({ issuer: nonempty, subject: nonempty });
@@ -65,6 +67,29 @@ export async function resolveUser(client: PrismaClient, identity: VerifiedIdenti
         // Do not expose persisted identity values through driver error messages.
         throw new Error("Identity persistence failed.");
     }
+}
+
+/** Reads a resolved local user's display name by application user id. */
+export type LookupDisplayName = (userId: string) => Promise<string>;
+
+/**
+ * Read the display name of an already resolved application user. Failures carry
+ * no user identifier: query failures report an unavailable database, and a
+ * missing record is an unexpected internal inconsistency.
+ */
+export async function findDisplayName(client: PrismaClient, userId: string): Promise<string> {
+    let user: { displayName: string } | null;
+    try {
+        user = await client.user.findUnique({ where: { id: userId }, select: { displayName: true } });
+    } catch (error) {
+        throw new ApplicationError(ErrorDefinitions.DEPENDENCY_UNAVAILABLE, "database", { cause: error });
+    }
+
+    if (!user) {
+        throw new Error("Resolved local user record is unavailable.");
+    }
+
+    return user.displayName;
 }
 
 /** Explicit opt-in seed, separate from authenticated identity resolution. Never links a provider. */

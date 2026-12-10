@@ -7,6 +7,7 @@ export function testAuthentication(): Authentication {
         configuration: { issuer: "https://issuer.example/", resource: "https://api.example" },
         verify: async () => ({ issuer: "https://issuer.example/", subject: "fixture", scopes: ["workout:read", "workout:write"] }),
         resolveUser: async () => ({ id: "fixture-user" }),
+        lookupDisplayName: async () => "Fixture user",
         close: async () => {},
     };
 }
@@ -27,6 +28,10 @@ import { authenticatedRequests } from "../../src/authentication/requests.js";
 
 export function authenticatedTest(name: string, callback: () => void | Promise<void>) {
     return test(name, () => authenticatedRequests.run(
-        Object.freeze({ userId: "fixture-user", scopes: Object.freeze(["workout:read", "workout:write"]) }), callback,
+        Object.freeze({
+            principal: Object.freeze({ issuer: "https://issuer.example/", subject: "fixture" }),
+            userId: "fixture-user",
+            scopes: Object.freeze(["workout:read", "workout:write"]),
+        }), callback,
     ));
 }

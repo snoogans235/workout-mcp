@@ -13,7 +13,7 @@ import { requireAuthentication, resourceMetadata, type Authentication } from "..
 import { isDevelopment } from "../environment.js";
 
 /** Construct an unbound app; each MCP request receives its own server instance. */
-export function createApplication(options: { logger?: DiagnosticLogger; serverFactory?: typeof createServer; authentication?: Authentication } = {}) {
+export function createApplication(options: { logger?: DiagnosticLogger; serverFactory?: () => ReturnType<typeof createServer>; authentication?: Authentication } = {}) {
     const logger = options.logger ?? createLogger();
     const requestServers = new AsyncLocalStorage<ReturnType<typeof createServer>>();
     const handler = createMcpHandler(() => {
@@ -50,9 +50,16 @@ export function createApplication(options: { logger?: DiagnosticLogger; serverFa
     } else {
         app.use("/mcp", (_request, response) => { response.status(401).json({ error: "invalid_token" }); });
     }
+    const serverFactory = options.serverFactory ?? (() => {
+        // Unauthenticated applications reject /mcp before reaching this factory.
+        if (!authentication) {
+            throw new Error("Authentication is unavailable.");
+        }
+        return createServer({ lookupDisplayName: authentication.lookupDisplayName });
+    });
     const nodeHandler = toNodeHandler(handler);
     app.all("/mcp", async (request, response) => {
-        const server = (options.serverFactory ?? createServer)();
+        const server = serverFactory();
         try {
             const messages: unknown[] = Array.isArray(request.body) ? request.body : [request.body];
             for (const message of messages) {

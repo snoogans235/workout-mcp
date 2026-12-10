@@ -12,7 +12,7 @@ test("official client discovers and calls only the strict readonly status tool",
     try {
         await client.connect(new StreamableHTTPClientTransport(server.url, { fetch }));
         const tools = await client.listTools();
-        assert.deepEqual(tools.tools.map(tool => tool.name), ["server_status"]);
+        assert.deepEqual(tools.tools.map(tool => tool.name), ["server_status", "whoami"]);
         assert.equal(tools.tools[0].annotations?.readOnlyHint, true);
         const result = await client.callTool({ name: "server_status", arguments: {} });
         assert.deepEqual(result.structuredContent, { status: "ok", service: "workout-mcp", version: "1.0.0" });
@@ -72,7 +72,7 @@ test("modern stateless requests neither require nor return a reusable protocol s
                     assert.equal(response.headers.get("mcp-session-id"), null);
                     return response;
                 } }));
-                assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ["server_status"]);
+                assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ["server_status", "whoami"]);
             } finally { await client.close(); }
         }
     } finally { await server.close(); }

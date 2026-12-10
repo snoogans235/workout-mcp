@@ -14,6 +14,7 @@ const server = await startServer(serverConfiguration(process.env), {
             return { issuer: "https://reference.invalid/", subject: "metadata-fixture", scopes: [] };
         },
         resolveUser: async () => ({ id: "metadata-fixture" }),
+        lookupDisplayName: async () => "Metadata fixture",
         close: async () => {},
     },
 });

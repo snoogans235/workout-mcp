@@ -3,8 +3,16 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { RequestHandler } from "express";
 import type { OAuthConfiguration, VerifiedAccessToken, VerifyAccessToken } from "./tokens.js";
 import { InvalidAccessToken } from "./tokens.js";
+import type { LookupDisplayName } from "../identity/users.js";
+
+/** The verified token's issuer and subject; no other claims are retained. */
+export interface AuthenticatedPrincipal {
+    readonly issuer: string;
+    readonly subject: string;
+}
 
 export interface AuthenticatedRequest {
+    readonly principal: AuthenticatedPrincipal;
     readonly userId: string;
     readonly scopes: readonly string[];
 }
@@ -24,6 +32,7 @@ export interface Authentication {
     readonly configuration: OAuthConfiguration;
     readonly verify: VerifyAccessToken;
     readonly resolveUser: (identity: VerifiedAccessToken) => Promise<{ id: string }>;
+    readonly lookupDisplayName: LookupDisplayName;
     close(): Promise<void>;
 }
 
@@ -48,7 +57,12 @@ export function requireAuthentication(authentication: Authentication): RequestHa
             }
             const identity = await authentication.verify(match[1]);
             const user = await authentication.resolveUser(identity);
-            const context = Object.freeze({ userId: user.id, scopes: Object.freeze([...identity.scopes]) });
+            const principal = Object.freeze({ issuer: identity.issuer, subject: identity.subject });
+            const context: AuthenticatedRequest = Object.freeze({
+                principal,
+                userId: user.id,
+                scopes: Object.freeze([...identity.scopes]),
+            });
             authenticatedRequests.run(context, next);
         } catch (error) {
             if (error instanceof InvalidAccessToken) {

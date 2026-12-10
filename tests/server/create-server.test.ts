@@ -5,8 +5,9 @@ import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { createServer } from "../../src/server/create-server.js";
 
 test("fresh servers register the exact status contract and close independently", async () => {
-    const first = createServer();
-    const second = createServer();
+    const dependencies = { lookupDisplayName: async () => "Fixture user" };
+    const first = createServer(dependencies);
+    const second = createServer(dependencies);
     assert.notEqual(first, second);
     const clients = [new Client({ name: "first", version: "1" }), new Client({ name: "second", version: "1" })];
     try {
@@ -15,7 +16,9 @@ test("fresh servers register the exact status contract and close independently",
             await server.connect(serverTransport);
             await clients[index].connect(clientTransport);
             assert.deepEqual(clients[index].getServerVersion(), { name: "workout-mcp", version: "1.0.0" });
-            assert.deepEqual((await clients[index].listTools()).tools, [{
+            const { tools } = await clients[index].listTools();
+            assert.deepEqual(tools.map(tool => tool.name), ["server_status", "whoami"]);
+            assert.deepEqual(tools.filter(tool => tool.name === "server_status"), [{
                 name: "server_status",
                 title: undefined, icons: undefined, execution: undefined, _meta: undefined,
                 description: "Requires workout:read. Return the local server's status, service name, and application version.",

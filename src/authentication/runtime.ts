@@ -1,5 +1,5 @@
 import { createDatabase } from "../database/index.js";
-import { resolveUser } from "../identity/users.js";
+import { findDisplayName, resolveUser } from "../identity/users.js";
 import type { Authentication } from "./requests.js";
 import { discoverAccessTokenVerifier, oauthConfiguration, type VerifyAccessToken } from "./tokens.js";
 
@@ -22,6 +22,9 @@ export function createAuthentication(env: NodeJS.ProcessEnv): Authentication {
                 displayName: "Workout user",
                 timezone: "UTC",
             });
+        },
+        lookupDisplayName(userId) {
+            return findDisplayName(database.client, userId);
         },
         close: () => database.disconnect(),
     };

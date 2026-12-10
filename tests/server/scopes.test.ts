@@ -25,6 +25,7 @@ test("HTTP read/write matrix denies before handlers and challenges exact require
             configuration: { issuer: "https://issuer.example/", resource: "https://api.example" },
             verify: async token => ({ issuer: "https://issuer.example/", subject: "fixture", scopes: grants[token] ?? [] }),
             resolveUser: async () => ({ id: "verified-owner" }),
+            lookupDisplayName: async () => "Verified owner",
             close: async () => {},
         },
         serverFactory: () => {
@@ -101,6 +102,7 @@ test("concurrent requests retain their own scopes and denied or malformed reques
             configuration: { issuer: "https://issuer.example/", resource: "https://api.example" },
             verify: async token => ({ issuer: "https://issuer.example/", subject: token, scopes: token === "allowed" ? ["workout:write"] : [] }),
             resolveUser: async identity => ({ id: identity.subject }),
+            lookupDisplayName: async () => "Concurrent owner",
             close: async () => {},
         },
         serverFactory: () => {
@@ -156,7 +158,12 @@ test("registrar rejects calls without read scope even when HTTP dispatch is bypa
     const client = new Client({ name: "registrar-denial-client", version: "1" });
     const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
     try {
-        await authenticatedRequests.run({ userId: "verified-owner", scopes: ["unrelated"] }, async () => {
+        const context = {
+            principal: { issuer: "https://issuer.example/", subject: "fixture" },
+            userId: "verified-owner",
+            scopes: ["unrelated"],
+        };
+        await authenticatedRequests.run(context, async () => {
             await server.connect(serverTransport);
             await client.connect(clientTransport);
             const result = await client.callTool({ name: "private", arguments: {} });
