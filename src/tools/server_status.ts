@@ -1,6 +1,9 @@
 import type { ToolMetadata } from "xmcp";
 import { z } from "zod";
 
+// Extensionless: xmcp's bundler does not resolve NodeNext `.js` specifiers.
+import { scopedTool } from "../authentication/context";
+
 // The bundler inlines only the used `version` field at build time.
 import packageMetadata from "../../package.json" with { type: "json" };
 
@@ -16,7 +19,7 @@ export const outputSchema = z.object({
 
 export const metadata: ToolMetadata = {
     name: "server_status",
-    description: "Return the local server's status, service name, and application version.",
+    description: "Requires workout:read. Return the local server's status, service name, and application version.",
     annotations: {
         readOnlyHint: true,
         destructiveHint: false,
@@ -27,7 +30,7 @@ export const metadata: ToolMetadata = {
 
 type ServerStatus = z.infer<typeof outputSchema>;
 
-export default function serverStatus() {
+export default scopedTool("workout:read", function serverStatus() {
     const status: ServerStatus = {
         status: "ok",
         service,
@@ -38,4 +41,4 @@ export default function serverStatus() {
         content: [{ type: "text" as const, text: JSON.stringify(status) }],
         structuredContent: status,
     };
-}
+});

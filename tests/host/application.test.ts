@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createLogger } from "../../src/diagnostics/logger.js";
 import { startServer } from "../../src/host/listener.js";
+import { authenticationFixture } from "../support/authentication.js";
 
 // These tests serve the xmcp adapter build. Run `npm run build` (or
 // `npm run check`) first so .xmcp/adapter/index.js reflects src/tools.
@@ -33,11 +34,20 @@ async function packageVersion(): Promise<string> {
 }
 
 test("official client pinned to 2026-07-28 lists and calls the strict read-only status tool", async () => {
-    const server = await startServer({ host: "127.0.0.1", port: 0 }, { logger: quietLogger() });
+    // Tools fail closed without an authenticated caller, so this uses the real
+    // bearer gate with a locally signed token and in-memory users.
+    const authentication = await authenticationFixture();
+    const server = await startServer({ host: "127.0.0.1", port: 0 }, {
+        logger: quietLogger(),
+        mountAuthentication: authentication.mount,
+    });
     const client = pinnedClient("verification");
+    const token = await authentication.token({ scope: "workout:read" });
 
     try {
-        await client.connect(new StreamableHTTPClientTransport(server.url));
+        await client.connect(new StreamableHTTPClientTransport(server.url, {
+            requestInit: { headers: { authorization: `Bearer ${token}` } },
+        }));
 
         assert.equal(client.getProtocolEra(), "modern");
         assert.equal(client.getNegotiatedProtocolVersion(), "2026-07-28");
@@ -45,9 +55,11 @@ test("official client pinned to 2026-07-28 lists and calls the strict read-only 
 
         const tools = await client.listTools();
 
-        assert.deepEqual(tools.tools.map(tool => tool.name), ["server_status"]);
+        assert.deepEqual(tools.tools.map(tool => tool.name).sort(), ["server_status", "whoami"]);
 
-        const [status] = tools.tools;
+        const status = tools.tools.find(tool => tool.name === "server_status");
+
+        assert.ok(status);
 
         assert.deepEqual(
             { ...status.annotations, title: undefined },
@@ -315,7 +327,7 @@ test("modern stateless requests neither require nor return a reusable protocol s
                     },
                 }));
 
-                assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ["server_status"]);
+                assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), ["server_status", "whoami"]);
             } finally {
                 await client.close();
             }

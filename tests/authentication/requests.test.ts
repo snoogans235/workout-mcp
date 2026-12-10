@@ -84,6 +84,7 @@ async function startFixture(options: FixtureOptions = {}): Promise<Fixture> {
 
             return { id: "resolved-user-id" };
         },
+        lookupDisplayName: async () => "Fixture user",
         ...options.authentication,
     };
     const recordingHandler: McpHandler = async (handledRequest, response) => {
@@ -388,7 +389,7 @@ test("the xmcp adapter serves authenticated callers and drains a call admitted d
             requestInit: { headers: { authorization: `Bearer ${token}` } },
         }));
 
-        assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ["server_status"]);
+        assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), ["server_status", "whoami"]);
 
         gateResolutions = true;
 

@@ -1,6 +1,8 @@
 import type { RequestHandler } from "express";
+import { publicToolFailure } from "../diagnostics/errors.js";
 import type { MountAuthentication } from "../host/application.js";
-import { authInfoFor } from "./context.js";
+import type { LookupDisplayName } from "../identity/users.js";
+import { authInfoFor, type CallerProfile } from "./context.js";
 import { workoutScopes } from "./scopes.js";
 import type { OAuthConfiguration, VerifiedAccessToken, VerifyAccessToken } from "./tokens.js";
 import { InvalidAccessToken } from "./tokens.js";
@@ -13,6 +15,21 @@ export interface Authentication {
     readonly verify: VerifyAccessToken;
     /** Find or provision the local user; called only with a verified identity. */
     readonly resolveUser: (identity: VerifiedAccessToken) => Promise<{ readonly id: string }>;
+    /** Read a resolved user's display name; tools reach it only for their own caller. */
+    readonly lookupDisplayName: LookupDisplayName;
+}
+
+/** Profile reads bound to one resolved user, with failures made safe for tool results. */
+function profileFor(authentication: Authentication, userId: string): CallerProfile {
+    return {
+        async displayName() {
+            try {
+                return await authentication.lookupDisplayName(userId);
+            } catch (error) {
+                throw publicToolFailure(error);
+            }
+        },
+    };
 }
 
 export const resourceMetadataPath = "/.well-known/oauth-protected-resource";
@@ -63,7 +80,7 @@ export function requireAuthentication(authentication: Authentication): RequestHa
                 principal: { issuer: identity.issuer, subject: identity.subject },
                 userId: user.id,
                 scopes: identity.scopes,
-            }, metadataUrl);
+            }, metadataUrl, profileFor(authentication, user.id));
 
             // Not writable or configurable: later middleware cannot swap the caller.
             Object.defineProperty(request, "auth", {

@@ -11,7 +11,7 @@
     "debug": "npm run build:tools && tsx --inspect src/index.ts",
     "typecheck": "npm run prisma:generate && tsc --noEmit && tsc --project tsconfig.tools.json",
     "typecheck:test": "tsc --project tsconfig.test.json",
-    "build:tools": "bash scripts/xmcp.sh build",
+    "build:tools": "bash scripts/xmcp.sh build && node --import tsx scripts/tool-scopes.ts",
     "build": "npm run prisma:generate && npm run build:tools && tsc",
     "test": "node --import tsx --test \"tests/**/*.test.ts\"",
     "check": "npm run typecheck && npm run typecheck:test && npm run build && npm test",

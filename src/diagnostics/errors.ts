@@ -31,3 +31,16 @@ export async function toolBoundary<T>(operation: () => T | Promise<T>): Promise<
         return { isError: true, content: [{ type: "text", text: JSON.stringify({ code, message, retryable, requestId }) }] };
     }
 }
+
+/**
+ * xmcp turns an error thrown by a tool into an `isError` result whose text is
+ * the error's message. Host code that tools call through their context throws
+ * this instead, so that text is the safe public definition and never a raw
+ * message, identifier, or cause. Request ids return with WOR-27.
+ */
+export function publicToolFailure(error: unknown): Error {
+    const definition = error instanceof ApplicationError ? error.definition : ErrorDefinitions.INTERNAL_ERROR;
+    const { code, message, retryable } = definition;
+
+    return new Error(JSON.stringify({ code, message, retryable }));
+}

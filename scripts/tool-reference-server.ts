@@ -20,6 +20,8 @@ const server = await startServer(serverConfiguration(process.env), {
             return { issuer: fixtureIssuer, subject: "metadata-fixture", scopes: [] };
         },
         resolveUser: async () => ({ id: "metadata-fixture" }),
+        // Unreachable: the fixture caller has no scopes, so every tool call is refused.
+        lookupDisplayName: async () => "metadata-fixture",
     }),
 });
 
