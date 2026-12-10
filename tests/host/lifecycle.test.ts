@@ -129,11 +129,6 @@ for (const entrypoint of entrypoints) {
 }
 
 // A tools/call body as the official client pinned to 2026-07-28 sends it.
-// The entry point always mounts bearer authentication, and an authenticated
-// call also needs a database for user resolution, so this request carries no
-// credentials. The gate answers only after the whole body is parsed, so the
-// request is still in flight when SIGTERM arrives. Draining an authenticated
-// call through the real adapter is covered in tests/authentication.
 const statusCall = JSON.stringify({
     jsonrpc: "2.0",
     id: 1,
@@ -149,89 +144,110 @@ const statusCall = JSON.stringify({
     },
 });
 
+/** Headers and half of the body: the request never reaches the application. */
+function halfSentCall(port: number): string {
+    const half = Math.floor(statusCall.length / 2);
+
+    return [
+        "POST /mcp HTTP/1.1",
+        `Host: 127.0.0.1:${port}`,
+        "Content-Type: application/json",
+        "Accept: application/json, text/event-stream",
+        "MCP-Protocol-Version: 2026-07-28",
+        "Mcp-Method: tools/call",
+        "Mcp-Name: server_status",
+        `Content-Length: ${Buffer.byteLength(statusCall)}`,
+        "",
+        statusCall.slice(0, half),
+    ].join("\r\n");
+}
+
+// Connections that have not delivered a complete request are closed at once;
+// they never wait for the grace period. Draining a request that is already
+// being handled is covered in tests/host/listener.test.ts and, through the
+// real adapter, in tests/authentication.
 for (const entrypoint of entrypoints) {
-    test(`${entrypoint.at(-1)} SIGTERM lets an in-flight MCP request finish before exiting`, async () => {
-        const child = spawn(process.execPath, entrypoint, {
-            env: { ...process.env, ...unusedEnvironment },
-            stdio: ["ignore", "pipe", "pipe"],
-        });
-        let stdout = "";
-        let stderr = "";
-
-        child.stdout.on("data", chunk => {
-            stdout += chunk;
-        });
-        child.stderr.on("data", chunk => {
-            stderr += chunk;
-        });
-
-        const exited = new Promise<number | null>(resolve => child.once("exit", code => resolve(code)));
-
-        try {
-            const port = await new Promise<number>((resolve, reject) => {
-                const deadline = setTimeout(() => reject(new Error("Startup timed out.")), 10_000);
-
-                child.stdout.on("data", () => {
-                    const match = stdout.match(/"port":(\d+)/);
-
-                    if (match) {
-                        clearTimeout(deadline);
-                        resolve(Number(match[1]));
-                    }
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+        for (const [description, payload] of [
+            ["a half-sent MCP request", halfSentCall],
+            ["a connected socket that sent nothing", () => ""],
+        ] as const) {
+            test(`${entrypoint.at(-1)} ${signal} with ${description} exits promptly and releases the port`, async () => {
+                const child = spawn(process.execPath, entrypoint, {
+                    env: { ...process.env, ...unusedEnvironment },
+                    stdio: ["ignore", "pipe", "pipe"],
                 });
+                let stdout = "";
+                let stderr = "";
+
+                child.stdout.on("data", chunk => {
+                    stdout += chunk;
+                });
+                child.stderr.on("data", chunk => {
+                    stderr += chunk;
+                });
+
+                const exited = new Promise<number | null>(resolve => child.once("exit", code => resolve(code)));
+
+                try {
+                    const port = await new Promise<number>((resolve, reject) => {
+                        const deadline = setTimeout(() => reject(new Error("Startup timed out.")), 10_000);
+
+                        child.stdout.on("data", () => {
+                            const match = stdout.match(/"port":(\d+)/);
+
+                            if (match) {
+                                clearTimeout(deadline);
+                                resolve(Number(match[1]));
+                            }
+                        });
+                    });
+                    const socket = connect(port, "127.0.0.1");
+
+                    socket.on("error", () => {
+                        // Shutdown may reset the incomplete request.
+                    });
+
+                    const closed = new Promise<void>(resolve => socket.once("close", () => resolve()));
+
+                    await new Promise<void>(resolve => socket.once("connect", () => resolve()));
+
+                    const text = payload(port);
+
+                    if (text) {
+                        socket.write(text);
+                    }
+
+                    await new Promise(resolve => setTimeout(resolve, 200));
+
+                    const started = Date.now();
+
+                    child.kill(signal);
+
+                    assert.equal(await exited, 0, stderr);
+
+                    const elapsed = Date.now() - started;
+
+                    assert.ok(elapsed < 3_000, `exit took ${elapsed} ms`);
+                    await closed;
+                    assert.equal(stderr, "");
+                    assert.deepEqual(stdout.trim().split("\n").map(line => JSON.parse(line).event), ["startup", "shutdown"]);
+
+                    const rebound = await startServer({ host: "127.0.0.1", port }, {
+                        mcpHandler: async () => {},
+                        closeResources: async () => {},
+                        logLevel: "silent",
+                    });
+
+                    await rebound.close();
+                } finally {
+                    if (child.exitCode === null) {
+                        child.kill("SIGKILL");
+                    }
+                }
             });
-            const socket = connect(port, "127.0.0.1");
-            let reply = "";
-
-            socket.setEncoding("utf8").on("data", chunk => {
-                reply += chunk;
-            });
-
-            const replied = new Promise<void>((resolve, reject) => {
-                socket.once("end", resolve);
-                socket.once("close", () => resolve());
-                socket.once("error", reject);
-            });
-
-            await new Promise<void>(resolve => socket.once("connect", () => resolve()));
-
-            // Headers and half of the body arrive, so the request is in flight.
-            const half = Math.floor(statusCall.length / 2);
-
-            socket.write([
-                "POST /mcp HTTP/1.1",
-                `Host: 127.0.0.1:${port}`,
-                "Content-Type: application/json",
-                "Accept: application/json, text/event-stream",
-                "MCP-Protocol-Version: 2026-07-28",
-                "Mcp-Method: tools/call",
-                "Mcp-Name: server_status",
-                `Content-Length: ${Buffer.byteLength(statusCall)}`,
-                "",
-                statusCall.slice(0, half),
-            ].join("\r\n"));
-            await new Promise(resolve => setTimeout(resolve, 200));
-
-            child.kill("SIGTERM");
-            await new Promise(resolve => setTimeout(resolve, 300));
-
-            assert.equal(child.exitCode, null, "the process exited before the in-flight request finished");
-
-            socket.end(statusCall.slice(half));
-            await replied;
-
-            assert.match(reply, /^HTTP\/1\.1 401 /);
-            assert.match(reply, /\r\nWWW-Authenticate: Bearer resource_metadata="https:\/\/api\.example\/\.well-known\/oauth-protected-resource"\r\n/);
-            assert.match(reply, /\{"error":"invalid_token"\}$/);
-            assert.equal(await exited, 0, stderr);
-            assert.equal(stderr, "");
-            assert.deepEqual(stdout.trim().split("\n").map(line => JSON.parse(line).event), ["startup", "shutdown"]);
-        } finally {
-            if (child.exitCode === null) {
-                child.kill("SIGKILL");
-            }
         }
-    });
+    }
 }
 
 test("invalid configuration and occupied ports fail without exposing values or stacks", async () => {

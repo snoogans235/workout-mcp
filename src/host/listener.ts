@@ -1,4 +1,5 @@
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
+import type { Socket } from "node:net";
 import { closeSharedDatabase } from "../database/shared.js";
 import { createLogger, loggingLevel, type DiagnosticLogger } from "../diagnostics/logger.js";
 import { createApplication, mcpEndpoint, type MountAuthentication } from "./application.js";
@@ -49,12 +50,58 @@ export async function startServer(configuration: ServerConfiguration, options: S
     const listener = createServer(app);
     let shuttingDown = false;
 
-    // Keep-alive sockets stay open after an in-flight response unless they are
-    // closed once idle; otherwise close() would wait for the grace timeout.
-    listener.on("request", (_request, response) => {
+    // Every open socket with the requests on it that have not been answered yet.
+    const connections = new Map<Socket, Set<IncomingMessage>>();
+
+    listener.on("connection", (socket: Socket) => {
+        connections.set(socket, new Set());
+
+        socket.once("close", () => {
+            connections.delete(socket);
+        });
+    });
+
+    /**
+     * Close sockets that have not delivered a complete request: silent
+     * connections, partial headers and bodies still arriving. Neither close()
+     * nor closeIdleConnections() ends them, so they would otherwise hold
+     * shutdown until the grace timeout. A request whose body has fully arrived
+     * is being handled and is left to drain.
+     */
+    const closeUndeliveredConnections = () => {
+        for (const [socket, pending] of connections) {
+            const handling = [...pending].some(request => request.complete);
+
+            if (handling) {
+                continue;
+            }
+
+            // A finished response may still be flushing; let it reach the client.
+            if (pending.size === 0 && socket.writableLength > 0) {
+                socket.destroySoon();
+            } else {
+                socket.destroy();
+            }
+        }
+    };
+
+    listener.on("request", (request, response) => {
+        const pending = connections.get(request.socket);
+
+        pending?.add(request);
+
+        response.once("close", () => {
+            pending?.delete(request);
+        });
+
+        // Keep-alive sockets stay open after an in-flight response unless they
+        // are closed once idle; otherwise close() would wait for the grace timeout.
         response.once("finish", () => {
             if (shuttingDown) {
-                setImmediate(() => listener.closeIdleConnections());
+                setImmediate(() => {
+                    listener.closeIdleConnections();
+                    closeUndeliveredConnections();
+                });
             }
         });
     });
@@ -100,6 +147,7 @@ export async function startServer(configuration: ServerConfiguration, options: S
                 });
 
                 listener.closeIdleConnections();
+                closeUndeliveredConnections();
 
                 const deadline = setTimeout(() => {
                     listener.closeAllConnections();
