@@ -47,12 +47,22 @@ Requires workout:read. Return the verified caller's principal (issuer and subjec
 
 *Generated with [mcpcontract](https://github.com/cisco-open/mcptoolkit-contract)*
 
+## Required scopes
+
+Declared with `scopedTool()` in each tool module. A call whose access token lacks this exact scope is refused.
+
+| Tool | Required scope |
+| --- | --- |
+| `server_status` | `workout:read` |
+| `whoami` | `workout:read` |
+
 ## Published tool schemas and annotations
 
 ```json
 [
   {
     "name": "server_status",
+    "requiredScope": "workout:read",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -92,6 +102,7 @@ Requires workout:read. Return the verified caller's principal (issuer and subjec
   },
   {
     "name": "whoami",
+    "requiredScope": "workout:read",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
