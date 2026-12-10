@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { closeSharedDatabase } from "../database/shared.js";
 import { createLogger, loggingLevel, type DiagnosticLogger } from "../diagnostics/logger.js";
@@ -85,13 +85,35 @@ export async function startServer(configuration: ServerConfiguration, options: S
         }
     };
 
+    // Responses that have not emitted "close". Each request's completion event
+    // is written on that close, which Node can emit after the server's own
+    // close callback; shutdown waits for them so its event is the last record.
+    const openResponses = new Set<ServerResponse>();
+    let responsesSettled: (() => void) | undefined;
+
+    const allResponsesClosed = () => new Promise<void>(resolve => {
+        if (openResponses.size === 0) {
+            resolve();
+
+            return;
+        }
+
+        responsesSettled = resolve;
+    });
+
     listener.on("request", (request, response) => {
         const pending = connections.get(request.socket);
 
         pending?.add(request);
+        openResponses.add(response);
 
         response.once("close", () => {
             pending?.delete(request);
+            openResponses.delete(response);
+
+            if (openResponses.size === 0) {
+                responsesSettled?.();
+            }
         });
 
         // Keep-alive sockets stay open after an in-flight response unless they
@@ -155,6 +177,7 @@ export async function startServer(configuration: ServerConfiguration, options: S
 
                 try {
                     await closed;
+                    await allResponsesClosed();
                 } finally {
                     clearTimeout(deadline);
 

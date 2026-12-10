@@ -4,8 +4,9 @@ import { Writable } from "node:stream";
 import { test } from "node:test";
 import { ProtocolError } from "@modelcontextprotocol/server";
 import { ErrorDefinitions } from "../../src/diagnostics/error-definitions.js";
-import { ApplicationError, requestContext, toolBoundary } from "../../src/diagnostics/errors.js";
-import { createLogger, loggingLevel } from "../../src/diagnostics/logger.js";
+import { authInfoFor, installToolFailureMapper, scopedTool } from "../../src/authentication/context.js";
+import { ApplicationError, requestContext, toolFailure } from "../../src/diagnostics/errors.js";
+import { createLogger, loggingLevel, type DiagnosticLogger } from "../../src/diagnostics/logger.js";
 
 // Adapted from the removed tests/server/diagnostics.test.ts and
 // tests/server/tool-registrar.test.ts: the cases that need no hand-built server.
@@ -82,36 +83,58 @@ for (const [level, expectedLevels] of [[undefined, [30, 50]], ["error", [50]], [
     });
 }
 
+/** A frozen, authenticated tool context like the one the host gate attaches. */
+function readerAuthInfo() {
+    return authInfoFor(
+        { principal: { issuer: "https://issuer.example/", subject: secret }, userId: randomUUID(), scopes: ["workout:read"] },
+        "https://api.example/.well-known/oauth-protected-resource",
+        { displayName: async () => secret },
+    );
+}
+
+/** Run a scopedTool handler inside a bound request, as the host does for /mcp. */
+async function failingToolCall(failure: unknown, requestId: string, logger: DiagnosticLogger): Promise<unknown> {
+    installToolFailureMapper(toolFailure);
+
+    const tool = scopedTool("workout:read", async () => {
+        throw failure;
+    });
+
+    return requestContext.run({ requestId, logger: logger.request(requestId) }, async () => {
+        try {
+            await tool({ value: secret }, { authInfo: readerAuthInfo() });
+        } catch (error) {
+            return error;
+        }
+
+        assert.fail("the tool call should fail");
+    });
+}
+
 for (const dependency of [false, true]) {
-    test(`tool boundary returns a safe correlated error for ${dependency ? "dependency unavailability" : "an unexpected exception"}`, async () => {
+    test(`a tool failure becomes a safe correlated error for ${dependency ? "dependency unavailability" : "an unexpected exception"}`, async () => {
         const output = capture();
         const requestId = randomUUID();
+        const failure = dependency
+            ? new ApplicationError(ErrorDefinitions.DEPENDENCY_UNAVAILABLE, "database", {
+                cause: new Error(`postgresql://${secret}@localhost/private`),
+            })
+            : new Error(secret);
 
-        const result = await requestContext.run(
-            { requestId, logger: output.logger.request(requestId) },
-            () => toolBoundary(async () => {
-                if (dependency) {
-                    throw new ApplicationError(ErrorDefinitions.DEPENDENCY_UNAVAILABLE, "database", {
-                        cause: new Error(`postgresql://${secret}@localhost/private`),
-                    });
-                }
+        const thrown = await failingToolCall(failure, requestId, output.logger);
 
-                throw new Error(secret);
-            }),
-        );
         await output.logger.flush();
 
-        assert.ok(result && typeof result === "object" && "isError" in result);
-        assert.equal(result.isError, true);
-
-        const content = result.content as Array<{ type: string; text: string }>;
-
-        assert.deepEqual(JSON.parse(content[0].text), {
+        // xmcp returns the thrown message as the isError text.
+        assert.ok(thrown instanceof Error);
+        assert.deepEqual(JSON.parse(thrown.message), {
             code: dependency ? "DEPENDENCY_UNAVAILABLE" : "INTERNAL_ERROR",
             message: dependency ? "A required dependency is unavailable. Retry later." : "An internal error occurred.",
             retryable: dependency,
             requestId,
         });
+        // The original error stays server-side only, as the cause.
+        assert.equal(thrown.cause, failure);
         assert.deepEqual(JSON.parse(output.text()), {
             level: 50,
             requestId,
@@ -121,19 +144,47 @@ for (const dependency of [false, true]) {
             retryable: dependency,
             cause: dependency ? "dependency_unavailable" : "unexpected_exception",
         });
-        assert.doesNotMatch(JSON.stringify(result) + output.text(), new RegExp(`${secret}|postgresql:|stack`));
+        assert.doesNotMatch(thrown.message + output.text(), new RegExp(`${secret}|postgresql:|stack`));
     });
 }
 
-test("SDK protocol errors pass through the application boundary unchanged", async () => {
+test("SDK protocol errors pass through the tool boundary unchanged and are not logged", async () => {
+    const output = capture();
     const error = new ProtocolError(-32601, "Method not found");
 
-    await assert.rejects(
-        () => toolBoundary(async () => {
-            throw error;
-        }),
-        candidate => candidate === error,
-    );
+    const thrown = await failingToolCall(error, randomUUID(), output.logger);
+
+    await output.logger.flush();
+
+    assert.equal(thrown, error);
+    assert.equal(output.text(), "");
+});
+
+test("without the host's mapping, a tool failure is still the generic INTERNAL_ERROR with a reference", async () => {
+    const key = Symbol.for("workout-mcp.toolFailure");
+    const shared = globalThis as Record<symbol, unknown>;
+    const installed = shared[key];
+
+    delete shared[key];
+
+    try {
+        const tool = scopedTool("workout:read", async () => {
+            throw new Error(secret);
+        });
+
+        const thrown = await tool({}, { authInfo: readerAuthInfo() }).then(() => undefined, (error: unknown) => error);
+
+        assert.ok(thrown instanceof Error);
+
+        const { requestId, ...definition } = JSON.parse(thrown.message);
+        const { cause: _cause, ...expected } = ErrorDefinitions.INTERNAL_ERROR;
+
+        assert.deepEqual(definition, expected);
+        assert.match(requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+        assert.doesNotMatch(thrown.message, new RegExp(secret));
+    } finally {
+        shared[key] = installed;
+    }
 });
 
 test("public error definitions expose the approved immutable codes and retry policy", () => {

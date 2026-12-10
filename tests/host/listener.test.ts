@@ -111,7 +111,7 @@ test("shutdown drains an in-flight keep-alive request, then closes resources and
 
     assert.ok(Date.now() - started < 5_000, "keep-alive socket must not hold shutdown until the grace timeout");
     assert.deepEqual(order, ["handler_finished", "resources_closed"]);
-    assert.deepEqual(output.events(), ["startup", "shutdown"]);
+    assert.deepEqual(output.events(), ["startup", "request_completed", "shutdown"]);
 
     // The port is released for reuse.
     const rebound = await startServer({ host: "127.0.0.1", port: Number(server.url.port) }, stubOptions());
@@ -186,10 +186,12 @@ async function rawConnection(port: number, text: string) {
     return { socket, closed };
 }
 
-for (const [description, text] of [
-    ["an incomplete request body", incompleteBody],
-    ["partial request headers", partialHeaders],
-    ["a connected socket that sent nothing", ""],
+// A request whose headers arrived reaches correlation and is logged as failed
+// when it is cut; partial headers and silent sockets never become requests.
+for (const [description, text, expectedEvents] of [
+    ["an incomplete request body", incompleteBody, ["startup", "request_failed", "shutdown"]],
+    ["partial request headers", partialHeaders, ["startup", "shutdown"]],
+    ["a connected socket that sent nothing", "", ["startup", "shutdown"]],
 ] as const) {
     test(`shutdown closes ${description} at once instead of waiting for the grace period`, async () => {
         const output = capturedLogger();
@@ -217,7 +219,7 @@ for (const [description, text] of [
             await connection.closed;
             assert.equal(handled, 0);
             assert.deepEqual(order, ["resources_closed"]);
-            assert.deepEqual(output.events(), ["startup", "shutdown"]);
+            assert.deepEqual(output.events(), expectedEvents);
         } finally {
             connection.socket.destroy();
         }
@@ -312,7 +314,7 @@ test("shutdown cuts a hanging handler after the grace period, then closes resour
     assert.ok(elapsed < 2_000, `shutdown took ${elapsed} ms`);
     assert.equal(await hanging, "cut");
     assert.deepEqual(order, ["resources_closed"]);
-    assert.deepEqual(output.events(), ["startup", "shutdown"]);
+    assert.deepEqual(output.events(), ["startup", "request_failed", "shutdown"]);
 });
 
 test("logs the startup port and one shutdown event and flushes a delayed destination", async () => {

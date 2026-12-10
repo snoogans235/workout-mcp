@@ -1,6 +1,9 @@
 import { createMcpExpressApp } from "@modelcontextprotocol/express";
-import type { ErrorRequestHandler, Express } from "express";
+import express, { type ErrorRequestHandler, type Express, type RequestHandler } from "express";
+import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
+import { installToolFailureMapper } from "../authentication/context.js";
+import { requestContext, toolFailure } from "../diagnostics/errors.js";
 import type { DiagnosticLogger } from "../diagnostics/logger.js";
 import { isDevelopment } from "../environment.js";
 import type { McpHandler } from "./xmcp-adapter.js";
@@ -23,22 +26,75 @@ export interface ApplicationOptions {
 
 /** Construct the unbound host app; binding and shutdown belong to the listener. */
 export function createApplication(options: ApplicationOptions): Express {
-    // Loopback Host and Origin validation (DNS-rebinding protection) and JSON
-    // body parsing, exactly as the hand-built server used them.
-    const app = createMcpExpressApp({ host: "127.0.0.1" });
+    // Tool failures inside the adapter bundle reach the host's mapping, which
+    // reads the request context that correlateRequests binds below.
+    installToolFailureMapper(toolFailure);
+
+    // Correlation comes first, as on the hand-built server, so Host/Origin
+    // refusals, parse errors, and 401/403 responses carry a request id too.
+    const app = express();
 
     app.disable("x-powered-by");
+    app.use(mcpEndpoint, correlateRequests(options.logger));
 
-    options.mountAuthentication?.(app, mcpEndpoint);
+    // Loopback Host and Origin validation (DNS-rebinding protection) and JSON
+    // body parsing, exactly as the hand-built server used them.
+    const mcpApp = createMcpExpressApp({ host: "127.0.0.1" });
 
-    app.all(mcpEndpoint, (request, response, next) => {
+    mcpApp.disable("x-powered-by");
+
+    options.mountAuthentication?.(mcpApp, mcpEndpoint);
+
+    mcpApp.all(mcpEndpoint, (request, response, next) => {
         withoutCorsHeaders(response);
         options.mcpHandler(request, response).catch(next);
     });
 
-    app.use(safeErrors(options.logger));
+    mcpApp.use(safeErrors(options.logger));
+
+    app.use(mcpApp);
 
     return app;
+}
+
+/**
+ * Give every `/mcp` request a fresh server-owned UUID in `X-Request-Id` (a
+ * caller-supplied request header is never echoed), bind it and a request child
+ * logger for the rest of the request, and log exactly one `request_completed`
+ * or `request_failed` event with its duration when the response finishes or
+ * the connection closes first.
+ */
+function correlateRequests(logger: DiagnosticLogger): RequestHandler {
+    return (_request, response, next) => {
+        const requestId = randomUUID();
+        const requestLogger = logger.request(requestId);
+        const started = performance.now();
+
+        response.setHeader("X-Request-Id", requestId);
+
+        let reported = false;
+
+        const report = () => {
+            if (reported) {
+                return;
+            }
+
+            reported = true;
+
+            const succeeded = response.writableFinished && response.statusCode < 400;
+
+            requestLogger.event({
+                event: succeeded ? "request_completed" : "request_failed",
+                component: "server",
+                durationMs: performance.now() - started,
+            });
+        };
+
+        response.once("finish", report);
+        response.once("close", report);
+
+        requestContext.run({ requestId, logger: requestLogger }, next);
+    };
 }
 
 const corsHeader = /^access-control-/i;
@@ -87,9 +143,15 @@ function withoutCorsHeaders(response: ServerResponse): void {
     }) as ServerResponse["writeHead"];
 }
 
-/** Return JSON-RPC failures without stack traces instead of Express's HTML page. */
+/**
+ * Return JSON-RPC failures without stack traces instead of Express's HTML
+ * page. A 500 carries the request id in `data.requestId`, matching the header
+ * and the `application_failed` record.
+ */
 function safeErrors(logger: DiagnosticLogger): ErrorRequestHandler {
     return (error: unknown, _request, response, _next) => {
+        const diagnostics = requestContext.getStore();
+
         if (response.headersSent) {
             response.destroy();
 
@@ -112,7 +174,7 @@ function safeErrors(logger: DiagnosticLogger): ErrorRequestHandler {
                 console.error("[/mcp unhandled error]");
             }
 
-            logger.failure({
+            (diagnostics?.logger ?? logger).failure({
                 event: "application_failed",
                 component: "server",
                 errorCode: "INTERNAL_ERROR",
@@ -137,7 +199,7 @@ function safeErrors(logger: DiagnosticLogger): ErrorRequestHandler {
             error: {
                 code,
                 message,
-                ...(status >= 500 ? { data: { code: "INTERNAL_ERROR" } } : {}),
+                ...(status >= 500 ? { data: { code: "INTERNAL_ERROR", requestId: diagnostics?.requestId } } : {}),
             },
         });
     };

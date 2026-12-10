@@ -22,7 +22,10 @@ export interface AuthenticatedRequest {
 
 /** Profile reads bound to the authenticated user; a tool cannot name another user. */
 export interface CallerProfile {
-    /** Rejects with an error whose message is already safe to return to the client. */
+    /**
+     * Rejects with the lookup's own error (for example an `ApplicationError`);
+     * `scopedTool` turns it into the safe public tool error.
+     */
     readonly displayName: () => Promise<string>;
 }
 
@@ -139,6 +142,51 @@ export interface ToolCallExtra {
 // separate copies of this module, and both must recognise the declaration.
 const requiredScopeKey: unique symbol = Symbol.for("workout-mcp.requiredScope");
 
+/**
+ * Maps a failure thrown inside a tool call to the error the tool rethrows:
+ * safe public JSON carrying the request id, or an SDK protocol error unchanged.
+ * The host installs `toolFailure` from `src/diagnostics/errors.ts`; tools
+ * cannot import that module, so it is shared on a process-wide symbol, as
+ * `src/database/shared.ts` shares the pool.
+ */
+export type ToolFailureMapper = (error: unknown) => unknown;
+
+const toolFailureKey: unique symbol = Symbol.for("workout-mcp.toolFailure");
+
+type ToolFailureGlobal = typeof globalThis & { [toolFailureKey]?: ToolFailureMapper };
+
+/** Install the host's tool failure mapping for every tool in this process. */
+export function installToolFailureMapper(mapper: ToolFailureMapper): void {
+    (globalThis as ToolFailureGlobal)[toolFailureKey] = mapper;
+}
+
+/**
+ * The public error when no host mapping is installed: the INTERNAL_ERROR
+ * definition (a test keeps these values equal to it) with a fresh reference,
+ * as the hand-built server's boundary used outside a request. Nothing is
+ * logged, and the original error is not exposed.
+ */
+function unmappedToolFailure(error: unknown): Error {
+    const text = JSON.stringify({
+        code: "INTERNAL_ERROR",
+        message: "An internal error occurred.",
+        retryable: false,
+        requestId: globalThis.crypto.randomUUID(),
+    });
+
+    return new Error(text, { cause: error });
+}
+
+function mapToolFailure(error: unknown): unknown {
+    const mapper = (globalThis as ToolFailureGlobal)[toolFailureKey];
+
+    if (typeof mapper !== "function") {
+        return unmappedToolFailure(error);
+    }
+
+    return mapper(error);
+}
+
 /** A tool handler that carries the scope it declared through `scopedTool`. */
 export type ScopedToolHandler<Args, Extra extends ToolCallExtra, Result> =
     ((args: Args, extra: Extra) => Promise<Result>) & { readonly [requiredScopeKey]: WorkoutScope };
@@ -149,19 +197,27 @@ export type ScopedToolHandler<Args, Extra extends ToolCallExtra, Result> =
  * before xmcp runs; this is the fail-closed second check: an unauthenticated
  * call, a forged context, or a caller without exactly this scope never
  * reaches the handler. Write does not imply read.
+ *
+ * Every failure in the call, including that refusal, leaves as the host's
+ * safe tool error (see `ToolFailureMapper`), so tool authors throw ordinary
+ * errors or `ApplicationError`s and never format public errors themselves.
  */
 export function scopedTool<Args, Extra extends ToolCallExtra, Result>(
     requiredScope: WorkoutScope,
     handler: (args: Args, extra: Extra) => Result | Promise<Result>,
 ): ScopedToolHandler<Args, Extra, Result> {
     const guarded = async (args: Args, extra: Extra): Promise<Result> => {
-        const context = authenticatedRequest(extra?.authInfo);
+        try {
+            const context = authenticatedRequest(extra?.authInfo);
 
-        if (!context.scopes.includes(requiredScope)) {
-            throw new Error("Required application scope is unavailable.");
+            if (!context.scopes.includes(requiredScope)) {
+                throw new Error("Required application scope is unavailable.");
+            }
+
+            return await handler(args, extra);
+        } catch (error) {
+            throw mapToolFailure(error);
         }
-
-        return handler(args, extra);
     };
 
     Object.defineProperty(guarded, requiredScopeKey, {

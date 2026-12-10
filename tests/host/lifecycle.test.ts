@@ -110,7 +110,8 @@ for (const entrypoint of entrypoints) {
                 assert.equal(stderr, "");
                 assert.ok(selected);
                 assert.doesNotMatch(stdout, /unused-database-sentinel|DATABASE_URL|\/Users\//);
-                assert.deepEqual(stdout.trim().split("\n").map(line => JSON.parse(line).event), ["startup", "shutdown"]);
+                // The unauthenticated call is refused (401), so its completion event is request_failed.
+                assert.deepEqual(stdout.trim().split("\n").map(line => JSON.parse(line).event), ["startup", "request_failed", "shutdown"]);
 
                 const rebound = await startServer({ host: "127.0.0.1", port: Number(selected.port) }, {
                     mcpHandler: async () => {},
@@ -168,9 +169,9 @@ function halfSentCall(port: number): string {
 // real adapter, in tests/authentication.
 for (const entrypoint of entrypoints) {
     for (const signal of ["SIGINT", "SIGTERM"] as const) {
-        for (const [description, payload] of [
-            ["a half-sent MCP request", halfSentCall],
-            ["a connected socket that sent nothing", () => ""],
+        for (const [description, payload, expectedEvents] of [
+            ["a half-sent MCP request", halfSentCall, ["startup", "request_failed", "shutdown"]],
+            ["a connected socket that sent nothing", () => "", ["startup", "shutdown"]],
         ] as const) {
             test(`${entrypoint.at(-1)} ${signal} with ${description} exits promptly and releases the port`, async () => {
                 const child = spawn(process.execPath, entrypoint, {
@@ -231,7 +232,8 @@ for (const entrypoint of entrypoints) {
                     assert.ok(elapsed < 3_000, `exit took ${elapsed} ms`);
                     await closed;
                     assert.equal(stderr, "");
-                    assert.deepEqual(stdout.trim().split("\n").map(line => JSON.parse(line).event), ["startup", "shutdown"]);
+                    // A request whose headers arrived is cut before it finishes: request_failed.
+                    assert.deepEqual(stdout.trim().split("\n").map(line => JSON.parse(line).event), expectedEvents);
 
                     const rebound = await startServer({ host: "127.0.0.1", port }, {
                         mcpHandler: async () => {},

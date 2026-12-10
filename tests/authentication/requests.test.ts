@@ -333,10 +333,14 @@ test("verifier and identity-store outages return a generic 500, never invalid_to
 
             assert.equal(reply.status, 500, failure);
             assert.equal(reply.headers["www-authenticate"], undefined, failure);
+
+            const requestId = reply.headers["x-request-id"];
+
+            assert.equal(typeof requestId, "string", failure);
             assert.deepEqual(JSON.parse(reply.body), {
                 jsonrpc: "2.0",
                 id: null,
-                error: { code: -32603, message: "Internal server error", data: { code: "INTERNAL_ERROR" } },
+                error: { code: -32603, message: "Internal server error", data: { code: "INTERNAL_ERROR", requestId } },
             });
             assert.equal(counters.resolutions.length, failure === "verifier" ? 0 : 1, failure);
             assert.equal(counters.handled.length, 0, failure);

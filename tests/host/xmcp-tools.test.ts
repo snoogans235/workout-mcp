@@ -302,12 +302,32 @@ describe("xmcp tools behind the real host and authentication gate", () => {
         assert.equal(tools.length, 2);
     });
 
+    // Parity "every authenticated response carries a distinct server-owned
+    // request id", which the parity suite skips without PostgreSQL.
+    test("every authenticated response carries a distinct server-owned request id", async () => {
+        const { client, responses } = await connectAs();
+
+        await client.callTool({ name: "server_status", arguments: {} });
+        await client.callTool({ name: "server_status", arguments: {} });
+
+        const ids = responses.map(response => response.headers.get("x-request-id"));
+
+        assert.ok(ids.length >= 2);
+
+        for (const id of ids) {
+            assert.match(id ?? "", UUID_PATTERN);
+        }
+
+        assert.equal(new Set(ids).size, ids.length);
+    });
+
     // Parity "an authenticated JSON body that is not JSON-RPC is rejected with a
-    // JSON-RPC 400", without its request-id assertion (WOR-27).
+    // JSON-RPC 400", including its request-id assertion.
     test("an authenticated JSON body that is not JSON-RPC is rejected with a JSON-RPC 400", async () => {
         const response = await post(server.url, await authentication.token(), "{}", { "x-request-id": "caller-supplied" });
 
         assert.equal(response.status, 400);
+        assert.match(response.requestId ?? "", UUID_PATTERN);
         assert.equal((JSON.parse(response.text) as { jsonrpc?: string }).jsonrpc, "2.0");
         assert.doesNotMatch(response.text, LEAK_PATTERN);
     });
@@ -377,7 +397,7 @@ describe("xmcp tools behind the real host and authentication gate", () => {
 
             const reply = await post(server.url, await authentication.token({ scope: "workout:write" }), body, {}, contentType);
 
-            assert.doesNotMatch(reply.text, /Required application scope is unavailable/, "the call never reached a tool");
+            assert.doesNotMatch(reply.text, /INTERNAL_ERROR|Required application scope/, "the call never reached a tool");
             assert.doesNotMatch(reply.text, /"principal"/);
             assert.equal(authentication.displayNameLookups.length, lookups);
 
@@ -402,6 +422,7 @@ describe("xmcp tools behind the real host and authentication gate", () => {
 interface RawReply {
     readonly status: number;
     readonly challenge: string | null;
+    readonly requestId: string | null;
     readonly text: string;
 }
 
@@ -424,7 +445,12 @@ async function post(
         body,
     });
 
-    return { status: response.status, challenge: response.headers.get("www-authenticate"), text: await response.text() };
+    return {
+        status: response.status,
+        challenge: response.headers.get("www-authenticate"),
+        requestId: response.headers.get("x-request-id"),
+        text: await response.text(),
+    };
 }
 
 function toolCall(name: string, argumentsValue: Record<string, unknown> = {}) {
@@ -466,6 +492,26 @@ describe("whoami's display name", () => {
     });
 });
 
+/**
+ * The safe public tool error for `definition`, correlated with the HTTP
+ * exchange that carried the call: the same request id as its X-Request-Id.
+ */
+function assertSafeToolError(
+    result: { isError?: unknown; content?: unknown; structuredContent?: unknown },
+    definition: { code: string; message: string; retryable: boolean },
+    response: RecordedResponse | undefined,
+): void {
+    const requestId = response?.headers.get("x-request-id");
+
+    assert.match(requestId ?? "", UUID_PATTERN);
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent, undefined);
+    assert.deepEqual(result.content, [{
+        type: "text",
+        text: JSON.stringify({ code: definition.code, message: definition.message, retryable: definition.retryable, requestId }),
+    }]);
+}
+
 describe("the in-call scope check inside real xmcp tools", () => {
     test("without the host's 403 gate, a caller lacking workout:read still cannot run a tool", async () => {
         const authentication = await authenticationFixture();
@@ -473,14 +519,14 @@ describe("the in-call scope check inside real xmcp tools", () => {
 
         try {
             for (const scope of ["workout:write", "openid unknown:scope", "WORKOUT:READ workout:Read workout:read:all workout:*"]) {
-                const { client } = await connect(server, await authentication.token({ scope }));
+                const { client, responses } = await connect(server, await authentication.token({ scope }));
 
                 for (const tool of ["server_status", "whoami"]) {
                     const result = await client.callTool({ name: tool, arguments: {} });
 
-                    assert.equal(result.isError, true, `${scope} -> ${tool}`);
-                    assert.equal(result.structuredContent, undefined);
-                    assert.deepEqual(result.content, [{ type: "text", text: "Required application scope is unavailable." }]);
+                    // As on the hand-built server, the in-call refusal is an
+                    // application tool failure: INTERNAL_ERROR with the request id.
+                    assertSafeToolError(result, ErrorDefinitions.INTERNAL_ERROR, responses.at(-1));
                 }
             }
 
@@ -494,15 +540,14 @@ describe("the in-call scope check inside real xmcp tools", () => {
         const server = await startHost();
 
         try {
-            const { client } = await connect(server);
+            const { client, responses } = await connect(server);
 
             assert.equal((await client.listTools()).tools.length, 2);
 
             for (const tool of ["server_status", "whoami"]) {
                 const result = await client.callTool({ name: tool, arguments: {} });
 
-                assert.equal(result.isError, true, tool);
-                assert.deepEqual(result.content, [{ type: "text", text: "Authenticated request context is unavailable." }]);
+                assertSafeToolError(result, ErrorDefinitions.INTERNAL_ERROR, responses.at(-1));
             }
         } finally {
             await server.close();
@@ -527,7 +572,7 @@ describe("whoami display-name failures", () => {
     ] as const;
 
     for (const [name, failure, definition] of failures) {
-        test(`${name} returns the safe ${definition.code} tool error without identifiers`, async () => {
+        test(`${name} returns the safe ${definition.code} tool error with the request id and no identifiers`, async () => {
             const authentication = await authenticationFixture({
                 lookupDisplayName: async () => {
                     throw failure;
@@ -537,17 +582,12 @@ describe("whoami display-name failures", () => {
             const subject = "fixture|failure-subject-sentinel";
 
             try {
-                const { client } = await connect(server, await authentication.token({ sub: subject }));
+                const { client, responses } = await connect(server, await authentication.token({ sub: subject }));
 
                 const result = await client.callTool({ name: "whoami", arguments: {} });
 
-                assert.equal(result.isError, true);
-                assert.deepEqual(result.content, [{
-                    type: "text",
-                    text: JSON.stringify({ code: definition.code, message: definition.message, retryable: definition.retryable }),
-                }]);
+                assertSafeToolError(result, definition, responses.at(-1));
                 assert.doesNotMatch(JSON.stringify(result), /sentinel|postgresql|fixture\||issuer\.example/);
-                assert.doesNotMatch(JSON.stringify(result), UUID_PATTERN);
             } finally {
                 await server.close();
             }

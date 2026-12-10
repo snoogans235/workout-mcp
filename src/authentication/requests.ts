@@ -1,5 +1,4 @@
 import type { RequestHandler } from "express";
-import { publicToolFailure } from "../diagnostics/errors.js";
 import type { MountAuthentication } from "../host/application.js";
 import type { LookupDisplayName } from "../identity/users.js";
 import { authInfoFor, type CallerProfile } from "./context.js";
@@ -19,15 +18,14 @@ export interface Authentication {
     readonly lookupDisplayName: LookupDisplayName;
 }
 
-/** Profile reads bound to one resolved user, with failures made safe for tool results. */
+/**
+ * Profile reads bound to one resolved user. Failures keep their original
+ * error; `scopedTool` maps them to the safe, correlated tool error and logs.
+ */
 function profileFor(authentication: Authentication, userId: string): CallerProfile {
     return {
-        async displayName() {
-            try {
-                return await authentication.lookupDisplayName(userId);
-            } catch (error) {
-                throw publicToolFailure(error);
-            }
+        displayName() {
+            return authentication.lookupDisplayName(userId);
         },
     };
 }

@@ -95,7 +95,7 @@ test("malformed requests, nonlocal headers, and unsupported methods fail without
     const server = await startServer({ host: "127.0.0.1", port: 0 }, { logger: quietLogger() });
 
     const send = (body: string, headers: Record<string, string> = {}, method = "POST") => {
-        return new Promise<{ status: number; body: string }>((resolve, reject) => {
+        return new Promise<{ status: number; body: string; requestId: unknown }>((resolve, reject) => {
             const call = request(server.url, {
                 method,
                 headers: {
@@ -109,7 +109,11 @@ test("malformed requests, nonlocal headers, and unsupported methods fail without
                 response.setEncoding("utf8").on("data", chunk => {
                     text += chunk;
                 });
-                response.on("end", () => resolve({ status: response.statusCode ?? 0, body: text }));
+                response.on("end", () => resolve({
+                    status: response.statusCode ?? 0,
+                    body: text,
+                    requestId: response.headers["x-request-id"],
+                }));
             });
 
             call.on("error", reject);
@@ -134,6 +138,8 @@ test("malformed requests, nonlocal headers, and unsupported methods fail without
         ] as const) {
             assert.equal(response.status, status, response.body);
             assert.equal(JSON.parse(response.body).jsonrpc, "2.0");
+            // Correlation runs before the Host/Origin and body checks.
+            assert.match(String(response.requestId), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
             assert.doesNotMatch(response.body, /node_modules|\/Users\/|Error:|DATABASE_URL|password/);
         }
     } finally {
@@ -417,19 +423,25 @@ test("handler failures return a generic JSON-RPC error and a safe failure log", 
             body: "{}",
         });
         const body = await response.text();
+        const requestId = response.headers.get("x-request-id");
 
         assert.equal(response.status, 500);
+        assert.match(requestId ?? "", /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
         assert.deepEqual(JSON.parse(body), {
             jsonrpc: "2.0",
             id: null,
-            error: { code: -32603, message: "Internal server error", data: { code: "INTERNAL_ERROR" } },
+            error: { code: -32603, message: "Internal server error", data: { code: "INTERNAL_ERROR", requestId } },
         });
     } finally {
         await server.close();
     }
 
     assert.doesNotMatch(text, /private-handler-sentinel/);
-    assert.ok(text.includes('"event":"application_failed"'));
+
+    const correlated = text.trim().split("\n").map(line => JSON.parse(line)).filter(entry => entry.requestId);
+
+    assert.deepEqual(correlated.map(entry => entry.event), ["application_failed", "request_failed"]);
+    assert.equal(new Set(correlated.map(entry => entry.requestId)).size, 1);
 });
 
 test("composition imports open no listener or database connection", () => {
