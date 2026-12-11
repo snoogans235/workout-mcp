@@ -13,3 +13,5 @@ src/generated/prisma/
 /.claude/agents/
 /.claude/skills/
 artifacts/
+.xmcp/
+xmcp-env.d.ts

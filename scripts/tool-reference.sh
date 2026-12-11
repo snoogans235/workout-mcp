@@ -145,16 +145,57 @@ run_step "$cli" document "$temporary/stable.json" --template reference-documenta
 
 # The upstream reference template omits output schemas and annotations. Include
 # their extracted values, plus input schemas, so all contract changes cause drift.
-run_step node --input-type=module - "$temporary/stable.json" "$temporary/reference.md" <<'NODE'
+# Required scopes are not MCP metadata: read them from the scopedTool()
+# declarations the build above just wrote (.xmcp/tool-scopes.json), and require
+# that manifest to name exactly the tools the server published.
+run_step node --input-type=module - "$temporary/stable.json" .xmcp/tool-scopes.json "$temporary/reference.md" <<'NODE'
 import { appendFileSync, readFileSync } from 'node:fs';
-const description = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-const contracts = (description.tools ?? []).map(tool => ({
+
+const [descriptionPath, manifestPath, referencePath] = process.argv.slice(2);
+const description = JSON.parse(readFileSync(descriptionPath, 'utf8'));
+const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+const tools = description.tools ?? [];
+
+const requiredScopes = new Map();
+for (const entry of manifest.tools ?? []) {
+    if (requiredScopes.has(entry.name)) {
+        console.error(`Tool scope manifest lists ${entry.name} more than once.`);
+        process.exit(1);
+    }
+    requiredScopes.set(entry.name, entry.requiredScope);
+}
+
+const published = new Set(tools.map(tool => tool.name));
+const undeclared = [...published].filter(name => !requiredScopes.has(name));
+const unpublished = [...requiredScopes.keys()].filter(name => !published.has(name));
+if (undeclared.length > 0 || unpublished.length > 0) {
+    console.error('Tool scope manifest does not match the published tools.');
+    console.error(`Published without a scope: ${undeclared.join(', ') || 'none'}`);
+    console.error(`Declared but not published: ${unpublished.join(', ') || 'none'}`);
+    process.exit(1);
+}
+
+const scopeRows = tools.map(tool => `| \`${tool.name}\` | \`${requiredScopes.get(tool.name)}\` |`);
+appendFileSync(referencePath, [
+    '',
+    '## Required scopes',
+    '',
+    'Declared with `scopedTool()` in each tool module. A call whose access token lacks this exact scope is refused.',
+    '',
+    '| Tool | Required scope |',
+    '| --- | --- |',
+    ...scopeRows,
+    '',
+].join('\n'));
+
+const contracts = tools.map(tool => ({
     name: tool.name,
+    requiredScope: requiredScopes.get(tool.name),
     inputSchema: tool.inputSchema,
     ...(tool.outputSchema === undefined ? {} : { outputSchema: tool.outputSchema }),
     ...(tool.annotations === undefined ? {} : { annotations: tool.annotations }),
 }));
-appendFileSync(process.argv[3], '\n## Published tool schemas and annotations\n\n```json\n'
+appendFileSync(referencePath, '\n## Published tool schemas and annotations\n\n```json\n'
     + JSON.stringify(contracts, null, 2) + '\n```\n');
 NODE
 

@@ -1,0 +1,36 @@
+{
+  "name": "xmcp-probe",
+  "version": "0.1.0",
+  "description": "WOR-23 throwaway xmcp probe (spike only; not part of the root build)",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "prisma:generate": "prisma generate --config prisma.config.ts",
+    "build": "XMCP_TELEMETRY_DISABLED=true xmcp build",
+    "typecheck": "tsc --noEmit && tsc --project tsconfig.probe.json",
+    "probe": "npm run prisma:generate && npm run build && npm run typecheck && XMCP_TELEMETRY_DISABLED=true tsx probe/run.mts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/server": "2.4.0",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "jose": "6.2.14",
+    "pg": "8.23.1",
+    "xmcp": "1.15.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/node": "24.10.1",
+    "@types/pg": "8.23.1",
+    "@xmcp-dev/compiler": "1.15.0",
+    "express": "5.3.0",
+    "prisma": "7.10.1",
+    "selfsigned": "5.5.0",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  },
+  "private": true
+}

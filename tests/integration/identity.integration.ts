@@ -6,6 +6,7 @@ import { createDatabase } from "../../src/database/index.js";
 import { bootstrapLocalUser, LOCAL_USER_ID, resolveUser } from "../../src/identity/users.js";
 import { requireTestDatabaseName } from "../../scripts/integration/config.js";
 import { createAuthentication } from "../../src/authentication/runtime.js";
+import { closeSharedDatabase } from "../../src/database/shared.js";
 
 const profile = { displayName: "Test user", timezone: "America/Indiana/Indianapolis" };
 
@@ -36,7 +37,7 @@ test("authentication provisions neutral first-login preferences and preserves re
         if (createdUserId) {
             await database.client.user.deleteMany({ where: { id: createdUserId } });
         }
-        await authentication.close();
+        await closeSharedDatabase();
         await database.disconnect();
     }
 });

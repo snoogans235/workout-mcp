@@ -1,25 +1,35 @@
+import { mountAuthentication } from "../src/authentication/requests.js";
 import { InvalidAccessToken } from "../src/authentication/tokens.js";
-import { serverConfiguration } from "../src/server/config.js";
-import { startServer } from "../src/server/listener.js";
+import { serverConfiguration } from "../src/host/config.js";
+import { startServer } from "../src/host/listener.js";
 
-// A tooling fixture, never selected by the production entry point. No real user,
-// provider, database, or credentials are needed to inspect static tool metadata.
+// A tooling entry point, never selected by production startup. It serves the
+// built xmcp adapter to inspect static tool metadata and needs no real user,
+// provider, database, or credentials: only the runner's fixture bearer value
+// is accepted, and it resolves to a fixed metadata user with no scopes.
+const fixtureIssuer = "https://reference.invalid/";
+
 const server = await startServer(serverConfiguration(process.env), {
-    authentication: {
-        configuration: { issuer: "https://reference.invalid/", resource: "https://reference.invalid" },
+    mountAuthentication: mountAuthentication({
+        configuration: { issuer: fixtureIssuer, resource: "https://reference.invalid" },
         async verify(token) {
             if (token !== "tool-reference-fixture") {
                 throw new InvalidAccessToken();
             }
-            return { issuer: "https://reference.invalid/", subject: "metadata-fixture", scopes: [] };
+
+            return { issuer: fixtureIssuer, subject: "metadata-fixture", scopes: [] };
         },
         resolveUser: async () => ({ id: "metadata-fixture" }),
-        close: async () => {},
-    },
+        // Unreachable: the fixture caller has no scopes, so every tool call is refused.
+        lookupDisplayName: async () => "metadata-fixture",
+    }),
 });
 
 const stop = () => {
-    void server.close().catch(() => { process.exitCode = 1; });
+    void server.close().catch(() => {
+        process.exitCode = 1;
+    });
 };
+
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);

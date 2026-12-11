@@ -14,3 +14,43 @@ Content-Type: application/json
 > {%
     client.global.set("mcpAccessToken", response.body.access_token);
 %}
+
+### Auth0 token: password realm, whoami-allowed test user (WOR-29)
+# @name auth0AllowedUserToken
+POST {{auth0TokenUrl}}
+Content-Type: application/json
+
+{
+  "grant_type": "http://auth0.com/oauth/grant-type/password-realm",
+  "realm": "{{auth0Realm}}",
+  "client_id": "{{auth0LoginClientId}}",
+  "client_secret": "{{auth0LoginClientSecret}}",
+  "audience": "{{auth0Audience}}",
+  "username": "{{whoamiAllowedUsername}}",
+  "password": "{{whoamiAllowedPassword}}",
+  "scope": "workout:read workout:write"
+}
+
+> {%
+    client.global.set("mcpAccessToken", response.body.access_token);
+%}
+
+### Auth0 token: password realm, whoami-denied test user (WOR-29)
+# @name auth0DeniedUserToken
+POST {{auth0TokenUrl}}
+Content-Type: application/json
+
+{
+  "grant_type": "http://auth0.com/oauth/grant-type/password-realm",
+  "realm": "{{auth0Realm}}",
+  "client_id": "{{auth0LoginClientId}}",
+  "client_secret": "{{auth0LoginClientSecret}}",
+  "audience": "{{auth0Audience}}",
+  "username": "{{whoamiDeniedUsername}}",
+  "password": "{{whoamiDeniedPassword}}",
+  "scope": "workout:read workout:write"
+}
+
+> {%
+    client.global.set("mcpAccessToken", response.body.access_token);
+%}

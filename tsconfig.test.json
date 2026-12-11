@@ -9,5 +9,6 @@
     "tests/**/*.ts",
     "prisma.config.ts",
     "scripts/**/*.ts"
-  ]
+  ],
+  "exclude": ["node_modules", "dist", "src/tools"]
 }

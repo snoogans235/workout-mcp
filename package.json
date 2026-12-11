@@ -7,11 +7,12 @@
     "doc": "docs"
   },
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "debug": "tsx --inspect src/index.ts",
-    "typecheck": "npm run prisma:generate && tsc --noEmit",
+    "dev": "bash scripts/dev-server.sh",
+    "debug": "npm run build:tools && tsx --inspect src/index.ts",
+    "typecheck": "npm run prisma:generate && tsc --noEmit && tsc --project tsconfig.tools.json",
     "typecheck:test": "tsc --project tsconfig.test.json",
-    "build": "npm run prisma:generate && tsc",
+    "build:tools": "bash scripts/xmcp.sh build && node --import tsx scripts/tool-scopes.ts",
+    "build": "npm run prisma:generate && npm run build:tools && tsc",
     "test": "node --import tsx --test \"tests/**/*.test.ts\"",
     "check": "npm run typecheck && npm run typecheck:test && npm run build && npm test",
     "start": "node --enable-source-maps dist/index.js",
@@ -24,6 +25,7 @@
     "migrate:deploy": "bash scripts/prisma-migrate.sh deploy",
     "database:check": "npm run prisma:generate && bash scripts/database-check.sh",
     "test:integration": "npm run prisma:generate && bash scripts/test-integration.sh",
+    "test:parity": "npm run prisma:generate && node --import tsx --test \"tests/parity/*.parity.ts\"",
     "docs:tools:generate": "bash scripts/tool-reference.sh generate",
     "docs:tools:check": "bash scripts/tool-reference.sh check",
     "database:load": "node --import tsx scripts/database-load.ts",
@@ -39,13 +41,13 @@
     "@types/express": "5.0.6",
     "@types/node": "^24.19.2",
     "@types/pg": "8.23.1",
+    "@xmcp-dev/compiler": "1.15.0",
     "prisma": "7.10.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },
   "dependencies": {
     "@modelcontextprotocol/express": "2.0.2",
-    "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
@@ -53,6 +55,7 @@
     "jose": "6.2.14",
     "pg": "8.23.1",
     "pino": "10.4.0",
+    "xmcp": "1.15.0",
     "zod": "4.6.7"
   }
 }
